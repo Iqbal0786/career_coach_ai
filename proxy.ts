@@ -23,7 +23,8 @@ export async function proxy(request: NextRequest) {
   if (!user && (path.startsWith("/chat") || path.startsWith("/api/"))) {
     const loginUrl = request.nextUrl.clone();
     loginUrl.pathname = "/login";
-    loginUrl.searchParams.set("next", path);
+    loginUrl.search = "";
+    loginUrl.searchParams.set("next", `${path}${request.nextUrl.search}`);
     return NextResponse.redirect(loginUrl);
   }
 
