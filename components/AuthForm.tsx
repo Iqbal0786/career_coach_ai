@@ -26,24 +26,36 @@ function getSafeNextPath(nextPath?: string) {
   }
 }
 
-function getAuthErrorMessage(mode: AuthMode, providerMessage: string) {
+function isDuplicateEmail(error: { code?: string; message: string }) {
+  return error.code === "user_already_exists" || error.code === "email_exists" || /already registered|already exists/i.test(error.message);
+}
+
+function getAuthErrorMessage(mode: AuthMode, error: { code?: string; message: string }) {
   if (
     /failed to fetch|network|offline|timed? out|timeout|connection/i.test(
-      providerMessage,
+      error.message,
     )
   ) {
-    return "We couldn't connect to Career Coach. Check your internet connection and try again.";
+    return "Connection failed. Try again.";
+  }
+
+  if (error.code === "email_not_confirmed") {
+    return "Confirm your email before signing in.";
+  }
+
+  if (error.code === "over_request_rate_limit" || error.code === "over_email_send_rate_limit") {
+    return "Too many attempts. Try again later.";
+  }
+
+  if (error.code === "weak_password") {
+    return "Choose a stronger password.";
   }
 
   if (mode === "sign-in") {
-    return "We couldn't sign you in with those details. Check your email and password, then try again.";
+    return error.code === "invalid_credentials" ? "Invalid email or password." : "Sign-in failed. Try again.";
   }
 
-  if (/already registered|already exists/i.test(providerMessage)) {
-    return "An account with this email may already exist. Try signing in instead.";
-  }
-
-  return "We couldn't create your account. Check your details and try again.";
+  return "Registration failed. Try again.";
 }
 
 export function AuthForm({ nextPath }: { nextPath?: string }) {
@@ -53,12 +65,15 @@ export function AuthForm({ nextPath }: { nextPath?: string }) {
   const [isConfirmationVisible, setIsConfirmationVisible] = useState(false);
   const [authError, setAuthError] = useState("");
   const [notice, setNotice] = useState("");
+  const [editableFields, setEditableFields] = useState<Partial<Record<keyof AuthFormValues, boolean>>>({});
+  const [registeredEmails, setRegisteredEmails] = useState(() => new Set<string>());
   const schema = useMemo(() => createAuthSchema(mode), [mode]);
   const {
-    clearErrors,
     formState: { errors, isSubmitting },
     handleSubmit,
     register,
+    reset,
+    setError,
   } = useForm<AuthFormValues>({
     resolver: zodResolver(schema),
     defaultValues,
@@ -70,6 +85,16 @@ export function AuthForm({ nextPath }: { nextPath?: string }) {
   async function onSubmit(values: AuthFormValues) {
     setAuthError("");
     setNotice("");
+
+    const email = values.email.toLowerCase();
+    function showDuplicateEmail() {
+      setError("email", { type: "server", message: "Email already registered. Sign in instead." }, { shouldFocus: true });
+    }
+
+    if (mode === "sign-up" && registeredEmails.has(email)) {
+      showDuplicateEmail();
+      return;
+    }
 
     let result;
     try {
@@ -90,11 +115,11 @@ export function AuthForm({ nextPath }: { nextPath?: string }) {
     } catch (error) {
       if (error instanceof TypeError) {
         setAuthError(
-          "We couldn't connect to Career Coach. Check your internet connection and try again.",
+          "Connection failed. Try again.",
         );
       } else if (error instanceof Error) {
         setAuthError(
-          "We couldn't complete that request. Please try again.",
+          "Request failed. Try again.",
         );
       } else {
         throw error;
@@ -103,15 +128,32 @@ export function AuthForm({ nextPath }: { nextPath?: string }) {
     }
 
     if (result.error) {
-      setAuthError(getAuthErrorMessage(mode, result.error.message));
+      if (mode === "sign-up" && isDuplicateEmail(result.error)) {
+        showDuplicateEmail();
+        return;
+      }
+      setAuthError(getAuthErrorMessage(mode, result.error));
       return;
     }
 
-    if (mode === "sign-up" && !result.data.session) {
-      setNotice(
-        "New here? Check your email to confirm. Already have an account? Sign in.",
-      );
-      return;
+    if (mode === "sign-up") {
+      if (result.data.user?.identities?.length === 0) {
+        showDuplicateEmail();
+        return;
+      }
+      if (!result.data.session) {
+        if (!result.data.user) {
+          setAuthError("Registration failed. Try again.");
+          return;
+        }
+        setRegisteredEmails((emails) => new Set(emails).add(email));
+        reset(defaultValues);
+        setEditableFields({});
+        setIsPasswordVisible(false);
+        setIsConfirmationVisible(false);
+        setNotice("Account created. Check your email to confirm.");
+        return;
+      }
     }
 
     router.push(getSafeNextPath(nextPath));
@@ -122,7 +164,8 @@ export function AuthForm({ nextPath }: { nextPath?: string }) {
     setMode((currentMode) =>
       currentMode === "sign-in" ? "sign-up" : "sign-in",
     );
-    clearErrors();
+    reset(defaultValues);
+    setEditableFields({});
     setAuthError("");
     setNotice("");
     setIsPasswordVisible(false);
@@ -145,7 +188,7 @@ export function AuthForm({ nextPath }: { nextPath?: string }) {
         </p>
       </div>
 
-      <form onSubmit={handleSubmit(onSubmit)} aria-busy={isSubmitting} noValidate>
+      <form onSubmit={handleSubmit(onSubmit)} aria-busy={isSubmitting} autoComplete="off" noValidate>
         <div>
           <label
             htmlFor="auth-email"
@@ -156,20 +199,22 @@ export function AuthForm({ nextPath }: { nextPath?: string }) {
           <input
             id="auth-email"
             type="email"
-            autoComplete="email"
+            autoComplete="off"
+            readOnly={!editableFields.email}
+            onFocus={() => setEditableFields((fields) => ({ ...fields, email: true }))}
             autoCapitalize="none"
             spellCheck={false}
             placeholder="name@example.com"
             aria-invalid={Boolean(errors.email)}
             aria-describedby={errors.email ? "auth-email-error" : undefined}
-            {...register("email")}
-            className="mt-2 h-12 w-full border border-[#718097] bg-white px-3 text-base text-[#0b1930] outline-none focus:border-[#0b1930] focus:ring-2 focus:ring-[#f3ca35]"
+            {...register("email", { onChange: () => { setNotice(""); setAuthError(""); } })}
+            className="mt-2 h-12 w-full border border-[#718097] bg-white px-3 text-base text-[#0b1930] outline-none focus:border-[#0b1930] focus:ring-2 focus:ring-[#f3ca35] aria-invalid:border-[#b42318]! aria-invalid:bg-[#fff5f2] aria-invalid:text-[#b42318] aria-invalid:focus:ring-[#b42318]"
           />
           {errors.email && (
             <p
               id="auth-email-error"
               aria-live="polite"
-              className="mt-1 text-sm leading-5 text-[#b42318]"
+              className="mt-1 break-words text-sm leading-5 text-[#b42318]"
             >
               {errors.email.message}
             </p>
@@ -187,9 +232,9 @@ export function AuthForm({ nextPath }: { nextPath?: string }) {
             <input
               id="auth-password"
               type={isPasswordVisible ? "text" : "password"}
-              autoComplete={
-                mode === "sign-in" ? "current-password" : "new-password"
-              }
+              autoComplete="off"
+              readOnly={!editableFields.password}
+              onFocus={() => setEditableFields((fields) => ({ ...fields, password: true }))}
               placeholder="Enter your password"
               aria-invalid={Boolean(errors.password)}
               aria-describedby={
@@ -249,7 +294,9 @@ export function AuthForm({ nextPath }: { nextPath?: string }) {
               <input
                 id="auth-confirm-password"
                 type={isConfirmationVisible ? "text" : "password"}
-                autoComplete="new-password"
+                autoComplete="off"
+                readOnly={!editableFields.confirmPassword}
+                onFocus={() => setEditableFields((fields) => ({ ...fields, confirmPassword: true }))}
                 placeholder="Enter your password again"
                 aria-invalid={Boolean(errors.confirmPassword)}
                 aria-describedby={
@@ -324,8 +371,10 @@ export function AuthForm({ nextPath }: { nextPath?: string }) {
         <button
           type="button"
           onClick={toggleMode}
+          disabled={isSubmitting}
           className="mt-2 inline-flex min-h-11 w-full items-center justify-center text-sm font-semibold text-[#0b1930] underline decoration-[#48c4a0] underline-offset-4 hover:text-[#155f4c] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0b1930]"
-        >
+
+>
           {mode === "sign-in"
             ? "New to Career Coach? Create an account"
             : "Already have an account? Sign in"}

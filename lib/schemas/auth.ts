@@ -8,8 +8,8 @@ const emailSchema = z
   .string()
   .trim()
   .min(1, "Enter your email address.")
-  .max(254, "Email addresses must be 254 characters or fewer.")
-  .email("Enter a valid email address, like name@example.com.")
+  .max(254, "Email address is too long.")
+  .email("Enter a valid email address.")
   .superRefine((email, context) => {
     // SMTP and DNS limits are measured in UTF-8 bytes, not JS characters.
     const atIndex = email.indexOf("@");
@@ -25,7 +25,7 @@ const emailSchema = z
     if (exceedsByteLimit) {
       context.addIssue({
         code: "custom",
-        message: "Enter a valid email address, like name@example.com.",
+        message: "Enter a valid email address.",
       });
     }
   });
@@ -37,10 +37,10 @@ const strongPasswordPattern =
 
 const signUpPasswordSchema = z
   .string()
-  .min(8, "Use a password with at least 8 characters.")
+  .min(8, "Use at least 8 characters.")
   .regex(
     strongPasswordPattern,
-    "Include an uppercase and lowercase letter, a number, and a symbol.",
+    "Use uppercase, lowercase, a number, and a symbol.",
   );
 
 const baseAuthSchema = z.object({
@@ -70,7 +70,7 @@ export function createAuthSchema(mode: AuthMode) {
       context.addIssue({
         code: "custom",
         path: ["confirmPassword"],
-        message: "Passwords don't match. Enter the same password in both fields.",
+        message: "Passwords don't match.",
       });
     }
   });
