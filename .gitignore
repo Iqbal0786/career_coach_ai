@@ -47,6 +47,7 @@ yarn-error.log*
 # env files (can opt-in for committing if needed)
 .env*
 !.env.example
+package-lock.json
 
 # vercel
 .vercel
@@ -108,3 +109,9 @@ test-results/
 
 # OS-specific folders
 .Trashes/
+
+# Local agent setup and project notes
+/skills-lock.json
+/.impeccable/surfaces/
+/Plan.md
+/PRODUCT.md
