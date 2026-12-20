@@ -1,10 +1,14 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { PanelLeftOpen, Plus } from "lucide-react";
+import Link from "next/link";
 import { CareerCoachComposer } from "./chat/CareerCoachComposer";
 import { CareerCoachSidebar } from "./chat/CareerCoachSidebar";
 import { CareerCoachTranscript } from "./chat/CareerCoachTranscript";
 import type { Attachment, Message, UploadStatus } from "./chat/types";
+import { getChatFailure } from "@/lib/errors/chat";
+import { readChatResponse } from "@/lib/chat/read-response";
 
 type CareerCoachDashboardProps = {
   chatId?: string;
@@ -12,27 +16,18 @@ type CareerCoachDashboardProps = {
   initialPrompt?: string;
 };
 
-function getFriendlyChatError(error: unknown) {
-  const rawMessage = error instanceof Error ? error.message : String(error);
-  let message = rawMessage;
+type RequestOverrides = {
+  chatId?: string;
+  documentId?: string;
+  retryMessageId?: string;
+  coachMessageId?: number | string;
+  sourceMessage?: Message;
+};
 
-  try {
-    const parsed = JSON.parse(rawMessage) as { error?: string; message?: string };
-    message = parsed.error || parsed.message || message;
-  } catch {
-    // The response may be plain text instead of JSON.
-  }
-
-  if (/429|rate limit|too many requests|retry in/i.test(`${rawMessage} ${message}`)) {
-    return "The AI service is temporarily busy. Please try again in a moment.";
-  }
-
-  if (/quota|resource exhausted|capacity/i.test(`${rawMessage} ${message}`)) {
-    return "The AI service has temporarily reached its usage limit. Please try again later.";
-  }
-
-  return "The coach could not complete that response. Please try again.";
-}
+type FailedRequest = RequestOverrides & {
+  message: string;
+  coachMessageId: number | string;
+};
 
 export function CareerCoachDashboard({ chatId, history, initialPrompt }: CareerCoachDashboardProps) {
   const [messages, setMessages] = useState<Message[]>(history ?? []);
@@ -43,11 +38,12 @@ export function CareerCoachDashboard({ chatId, history, initialPrompt }: CareerC
   const [uploadStatus, setUploadStatus] = useState<UploadStatus>("idle");
   const [isDragging, setIsDragging] = useState(false);
   const [activeChatId, setActiveChatId] = useState(chatId);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const transcriptRef = useRef<HTMLDivElement>(null);
   const nextMessageId = useRef(2);
   const initialPromptSent = useRef(false);
-  const failedRequestRef = useRef<{ message: string; chatId?: string; documentId?: string } | null>(null);
+  const failedRequestRef = useRef<FailedRequest | null>(null);
   const routeId = chatId ?? "new-chat";
   const mountedRouteId = useRef(routeId);
 
@@ -64,6 +60,7 @@ export function CareerCoachDashboard({ chatId, history, initialPrompt }: CareerC
     setActiveChatId(chatId);
     nextMessageId.current = 2;
     initialPromptSent.current = false;
+    failedRequestRef.current = null;
   }, [chatId, history, routeId]);
 
   useEffect(() => {
@@ -148,28 +145,40 @@ export function CareerCoachDashboard({ chatId, history, initialPrompt }: CareerC
     if (attachment) void selectFile(attachment.file);
   }
 
-  const submitMessage = useCallback(async (nextMessage?: string, requestOverrides?: { chatId?: string; documentId?: string }) => {
+  const submitMessage = useCallback(async (nextMessage?: string, requestOverrides?: RequestOverrides) => {
     const requestedContent = (nextMessage ?? message).trim();
     const content = requestedContent || (attachment ? "Please review the attached file." : "");
     if (!content || isSending) return;
 
     const attachedFile = attachment;
     const requestChatId = requestOverrides?.chatId ?? activeChatId;
-    const requestDocumentId = requestOverrides?.documentId ?? attachedFile?.documentId;
-    const userMessage: Message = {
-      id: nextMessageId.current,
-      role: "user",
-      content,
-      attachments: attachedFile?.documentId ? [{ document: { id: attachedFile.documentId, name: attachedFile.name, storagePath: attachedFile.storagePath ?? "", mimeType: attachedFile.file.type, url: attachedFile.url } }] : undefined,
-    };
-    nextMessageId.current += 1;
-    const coachMessageId = nextMessageId.current;
-    nextMessageId.current += 1;
+    const requestDocumentId = requestOverrides ? requestOverrides.documentId : attachedFile?.documentId;
+    const coachMessageId = requestOverrides?.coachMessageId ?? nextMessageId.current + 1;
+    let savedChatId = requestChatId;
+    let savedMessageId = requestOverrides?.retryMessageId;
 
-    setMessages((currentMessages) => [...currentMessages, userMessage, { id: coachMessageId, role: "assistant", content: "" }]);
-    setMessage("");
-    setAttachment(null);
-    setUploadStatus("idle");
+    if (requestOverrides?.coachMessageId !== undefined) {
+      setMessages((currentMessages) => currentMessages.map((chatMessage) => chatMessage.id === coachMessageId ? { ...chatMessage, content: "", isError: false } : chatMessage));
+    } else if (requestOverrides?.retryMessageId) {
+      nextMessageId.current += 2;
+      setMessages((currentMessages) => [...currentMessages, { id: coachMessageId, role: "assistant", content: "" }]);
+    } else {
+      const userMessage: Message = {
+        id: nextMessageId.current,
+        role: "user",
+        content,
+        attachments: requestOverrides?.sourceMessage ? requestOverrides.sourceMessage.attachments : attachedFile?.documentId ? [{ document: { id: attachedFile.documentId, name: attachedFile.name, storagePath: attachedFile.storagePath ?? "", mimeType: attachedFile.file.type, url: attachedFile.url } }] : undefined,
+      };
+      nextMessageId.current += 2;
+      setMessages((currentMessages) => [...currentMessages, userMessage, { id: coachMessageId, role: "assistant", content: "" }]);
+    }
+
+    failedRequestRef.current = null;
+    if (!requestOverrides) {
+      setMessage("");
+      setAttachment(null);
+      setUploadStatus("idle");
+    }
     setError("");
     setIsSending(true);
 
@@ -181,12 +190,13 @@ export function CareerCoachDashboard({ chatId, history, initialPrompt }: CareerC
           message: content,
           ...(requestChatId && { chatId: requestChatId }),
           ...(requestDocumentId && { documentId: requestDocumentId }),
+          ...(savedMessageId && { retryMessageId: savedMessageId }),
         }),
       });
 
-      if (!response.ok || !response.body) throw new Error((await response.text()) || "Request failed");
-
       const responseChatId = response.headers.get("X-Chat-Id");
+      savedChatId = responseChatId ?? savedChatId;
+      savedMessageId = response.headers.get("X-User-Message-Id") ?? savedMessageId;
       if (!activeChatId && responseChatId) {
         setActiveChatId(responseChatId);
         window.history.replaceState(null, "", `/chat/${responseChatId}`);
@@ -199,34 +209,40 @@ export function CareerCoachDashboard({ chatId, history, initialPrompt }: CareerC
           },
         }));
       }
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
+      if (!response.ok || !response.body) throw new Error(`${response.status} ${(await response.text()) || "Request failed"}`);
 
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        const chunk = decoder.decode(value, { stream: true });
+      await readChatResponse(response.body, (chunk) => {
         setMessages((currentMessages) => currentMessages.map((chatMessage) => chatMessage.id === coachMessageId ? { ...chatMessage, content: chatMessage.content + chunk } : chatMessage));
-      }
+      });
 
       failedRequestRef.current = null;
 
     } catch (caughtError) {
-      const friendlyError = getFriendlyChatError(caughtError);
-      failedRequestRef.current = { message: content, chatId: requestChatId, documentId: requestDocumentId };
-      setMessages((currentMessages) => currentMessages.map((chatMessage) => chatMessage.id === coachMessageId ? { ...chatMessage, content: friendlyError } : chatMessage));
+      const friendlyError = getChatFailure(caughtError).message;
+      failedRequestRef.current = { message: content, chatId: savedChatId, documentId: requestDocumentId, retryMessageId: savedMessageId, coachMessageId };
+      setMessages((currentMessages) => currentMessages.map((chatMessage) => chatMessage.id === coachMessageId ? { ...chatMessage, content: friendlyError, isError: true } : chatMessage));
       setError(friendlyError);
     } finally {
       setIsSending(false);
     }
   }, [activeChatId, attachment, isSending, message]);
 
-  function retryMessage() {
+  function resendMessage(sourceMessage: Message) {
+    if (isSending || uploadStatus === "uploading") return;
     const failedRequest = failedRequestRef.current;
-    if (!failedRequest || isSending) return;
-    setMessages((currentMessages) => currentMessages.slice(0, -2));
-    setError("");
-    void submitMessage(failedRequest.message, failedRequest);
+    const lastMessage = messages.at(-1);
+    if (failedRequest && lastMessage?.id === failedRequest.coachMessageId && messages.at(-2)?.id === sourceMessage.id) {
+      void submitMessage(failedRequest.message, failedRequest);
+      return;
+    }
+
+    const isUnansweredSavedMessage = lastMessage?.id === sourceMessage.id && typeof sourceMessage.id === "string";
+    void submitMessage(sourceMessage.content, {
+      chatId: activeChatId,
+      documentId: sourceMessage.attachments?.[0]?.document.id,
+      retryMessageId: isUnansweredSavedMessage ? sourceMessage.id as string : undefined,
+      sourceMessage,
+    });
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -241,13 +257,31 @@ export function CareerCoachDashboard({ chatId, history, initialPrompt }: CareerC
     }
   }, [initialPrompt, messages.length, submitMessage]);
 
+  const isNew = messages.length === 0;
+
   return (
-    <main className="flex h-screen min-h-0 overflow-hidden bg-[#fbfaf6] text-stone-950">
-      <CareerCoachSidebar activeChatId={activeChatId} />
-      <section className="flex min-h-0 min-w-0 flex-1 flex-col lg:ml-64">
-        <div className="flex min-h-0 flex-1 flex-col border-l-2 border-[#d8e1dc]">
-          <CareerCoachTranscript messages={messages} isSending={isSending} transcriptRef={transcriptRef} onStarterPrompt={(prompt) => void submitMessage(prompt)} />
+    <main className="[&_button:enabled]:cursor-pointer [&_:focus-visible]:outline-offset-2 flex h-dvh min-h-0 overflow-hidden bg-[#f7f8f6] text-[#0b1930] selection:bg-[#f3ca35] selection:text-[#0b1930]">
+      <CareerCoachSidebar activeChatId={activeChatId} isOpen={isSidebarOpen} onClose={() => setIsSidebarOpen(false)} />
+      <section className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="flex min-h-16 shrink-0 items-center gap-3 px-4 sm:px-8">
+          <button type="button" onClick={() => setIsSidebarOpen(true)} aria-label="Open conversations" aria-expanded={isSidebarOpen} className="grid h-10 w-10 shrink-0 place-items-center rounded-md border border-[#d9dfe4] hover:bg-[#edf0f4] lg:hidden"><PanelLeftOpen size={20} /></button>
+          <h1 className={isNew ? "flex-1 text-sm font-semibold lg:sr-only" : "min-w-0 flex-1 truncate text-sm font-semibold"}>
+            {isNew ? "Career Coach" : messages.find((item) => item.role === "user")?.content || "Conversation"}
+          </h1>
+          <Link href="/chat" className="inline-flex min-h-10 shrink-0 items-center gap-2 rounded-md border border-[#aeb9c7] px-3 text-xs font-semibold hover:bg-[#edf0f4] lg:hidden"><Plus size={16} /> New chat</Link>
+        </header>
+        <div className={isNew ? "my-auto min-h-0 overflow-y-auto pb-12" : "flex min-h-0 flex-1 flex-col"}>
+          {isNew ? (
+            <h2 className="mx-auto max-w-3xl px-5 pb-4 pt-6 text-center text-3xl font-semibold tracking-[-0.04em] text-balance sm:text-4xl">
+              What would you like to work on?
+            </h2>
+          ) : (
+            <CareerCoachTranscript messages={messages} transcriptRef={transcriptRef} resendDisabled={isSending || uploadStatus === "uploading"} onResendMessage={resendMessage} />
+          )}
           <CareerCoachComposer
+            showStarters={isNew}
+            onStarterPrompt={setMessage}
+            canRetry={Boolean(error && messages.at(-1)?.isError)}
             message={message}
             attachment={attachment}
             uploadStatus={uploadStatus}
@@ -265,7 +299,6 @@ export function CareerCoachDashboard({ chatId, history, initialPrompt }: CareerC
             onOpenFilePicker={() => fileInputRef.current?.click()}
             onRemoveAttachment={() => { setAttachment(null); setUploadStatus("idle"); setError(""); }}
             onRetryUpload={retryUpload}
-            onRetryMessage={retryMessage}
             onSend={() => void submitMessage()}
           />
         </div>

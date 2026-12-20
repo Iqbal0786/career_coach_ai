@@ -8,6 +8,7 @@ const embeddingModel = google.embedding(
 export async function generateEmbedding(text: string) {
   const { embedding } = await embed({
     model: embeddingModel,
+    maxRetries: 0,
     value: text,
     providerOptions: {
       google: {

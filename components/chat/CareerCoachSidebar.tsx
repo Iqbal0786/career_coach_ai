@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { Ellipsis, House, LoaderCircle, LogOut, PencilLine, Pin, Plus, Trash2 } from "lucide-react";
+import { Clock3, Ellipsis, House, LoaderCircle, LogOut, Pin, Plus, Trash2, X } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { createClient } from "@/lib/supabase/client";
 
 type ChatSummary = {
@@ -40,6 +40,17 @@ function updateRecentChatsCache(updater: (current: ChatsResponse | null) => Chat
 
 type CareerCoachSidebarProps = {
   activeChatId?: string;
+  isOpen: boolean;
+  onClose: () => void;
+};
+
+type ChatMenu = {
+  chatId: string;
+  trigger: HTMLButtonElement;
+  left: number;
+  top: number;
+  width: number;
+  opensUp: boolean;
 };
 
 function sortChats(chats: ChatSummary[]) {
@@ -50,7 +61,7 @@ function sortChats(chats: ChatSummary[]) {
   });
 }
 
-export function CareerCoachSidebar({ activeChatId }: CareerCoachSidebarProps) {
+export function CareerCoachSidebar({ activeChatId, isOpen, onClose }: CareerCoachSidebarProps) {
   const router = useRouter();
   const [chats, setChats] = useState<ChatSummary[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -58,11 +69,43 @@ export function CareerCoachSidebar({ activeChatId }: CareerCoachSidebarProps) {
   const [hasMore, setHasMore] = useState(true);
   const [actionError, setActionError] = useState("");
   const [actionChatId, setActionChatId] = useState<string | null>(null);
-  const [openMenuChatId, setOpenMenuChatId] = useState<string | null>(null);
+  const [openMenu, setOpenMenu] = useState<ChatMenu | null>(null);
   const sidebarRef = useRef<HTMLElement>(null);
   const cursorRef = useRef<string | null>(null);
   const loadingRef = useRef(false);
   const hasMoreRef = useRef(true);
+
+  function toggleMenu(event: ReactMouseEvent<HTMLButtonElement>, chatId: string) {
+    if (openMenu?.chatId === chatId) {
+      setOpenMenu(null);
+      return;
+    }
+
+    const trigger = event.currentTarget;
+    const bounds = trigger.getBoundingClientRect();
+    const navBounds = sidebarRef.current?.getBoundingClientRect();
+    const width = Math.min(208, (navBounds?.width ?? window.innerWidth) - 24);
+    const opensUp = window.innerHeight - bounds.bottom < 104;
+
+    setOpenMenu({
+      chatId,
+      trigger,
+      width,
+      left: Math.max((navBounds?.left ?? 0) + 12, bounds.right - width),
+      top: opensUp ? bounds.top - 4 : bounds.bottom + 4,
+      opensUp,
+    });
+  }
+
+  function closeMenuAndRestoreFocus() {
+    openMenu?.trigger.focus();
+    setOpenMenu(null);
+  }
+
+  function closeSidebar() {
+    setOpenMenu(null);
+    onClose();
+  }
 
   async function signOut() {
     await createClient().auth.signOut();
@@ -167,6 +210,7 @@ export function CareerCoachSidebar({ activeChatId }: CareerCoachSidebarProps) {
     }
 
     function handleScroll() {
+      setOpenMenu(null);
       const distanceFromBottom = scrollContainer.scrollHeight - scrollContainer.scrollTop - scrollContainer.clientHeight;
       if (distanceFromBottom < 160) void loadMoreChats();
     }
@@ -192,38 +236,80 @@ export function CareerCoachSidebar({ activeChatId }: CareerCoachSidebarProps) {
   }, []);
 
   useEffect(() => {
-    function closeMenu(event: MouseEvent) {
+    function closeMenu(event: Event) {
       const target = event.target;
       if (!(target instanceof Element)) return;
       if (target.closest("[data-chat-menu-trigger]") || target.closest("[data-chat-menu]")) return;
-      setOpenMenuChatId(null);
+      setOpenMenu(null);
     }
 
     document.addEventListener("mousedown", closeMenu);
-    return () => document.removeEventListener("mousedown", closeMenu);
+    document.addEventListener("focusin", closeMenu);
+    function closeOnResize() { setOpenMenu(null); }
+    window.addEventListener("resize", closeOnResize);
+    return () => {
+      document.removeEventListener("mousedown", closeMenu);
+      document.removeEventListener("focusin", closeMenu);
+      window.removeEventListener("resize", closeOnResize);
+    };
   }, []);
 
+  useEffect(() => {
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      if (openMenu) {
+        openMenu.trigger.focus();
+        setOpenMenu(null);
+      } else if (isOpen) {
+        onClose();
+      }
+    }
+    document.addEventListener("keydown", closeOnEscape);
+    return () => document.removeEventListener("keydown", closeOnEscape);
+  }, [isOpen, onClose, openMenu]);
+
+  const orderedChats = sortChats(chats);
+
   return (
-    <aside ref={sidebarRef} className="fixed inset-y-0 left-0 z-20 hidden w-64 flex-col overflow-y-auto border-r-2 border-[#d8e1dc] bg-[#f2f6f3] px-3 py-4 lg:flex">
-      <div className="flex items-center justify-between px-2">
-        <Link href="/" className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-2 hover:bg-[#e1ece5]"><span className="flex h-7 w-7 items-center justify-center rounded-md bg-[#1f5a4d] text-[10px] font-bold text-white">AC</span><span className="text-sm font-semibold tracking-tight text-[#18332d]">Career Coach</span></Link>
-        <Link href="/chat" aria-label="Start a new chat" className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-stone-500 hover:bg-[#e1ece5] hover:text-[#18332d]"><Plus size={17} strokeWidth={2.2} /></Link>
-      </div>
-      <Link href="/chat" className="mt-5 flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-[#18332d] hover:bg-[#e1ece5]"><PencilLine size={16} strokeWidth={2} />New chat</Link>
-      <div className="mt-7 px-3 text-[11px] font-semibold uppercase tracking-[0.14em] text-stone-500">Recents</div>
-      {actionError ? <p className="mt-2 rounded-lg bg-[#fff0eb] px-3 py-2 text-[11px] leading-4 text-[#b96548]" role="alert">{actionError}</p> : null}
-      <nav aria-label="Recent conversations" className="mt-2 space-y-1">
-        {isLoading ? <div className="flex items-center gap-2 px-3 py-3 text-xs text-stone-400"><LoaderCircle size={14} className="animate-spin" />Loading conversations</div> : loadError ? <div className="rounded-lg bg-[#fff0eb] px-3 py-3 text-[11px] leading-4 text-[#b96548]" role="alert">{loadError}<button type="button" onClick={() => window.location.reload()} className="mt-2 block cursor-pointer font-semibold underline underline-offset-2">Try again</button></div> : chats.length ? chats.map((chat) => <div key={chat.id} className={`group relative flex items-center gap-1 rounded-lg border px-2 py-1 ${chat.id === activeChatId ? "border-[#c9ddd1] bg-[#e1eee6]" : "border-transparent hover:border-[#d8e1dc] hover:bg-[#e8efe9]"}`}>
-          <Link href={`/chat/${chat.id}`} className={`flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 truncate py-1.5 text-left text-xs font-medium ${chat.id === activeChatId ? "text-[#1f5a4d]" : "text-stone-600 group-hover:text-[#18332d]"}`}>{chat.isPinned ? <Pin size={16} strokeWidth={2.4} fill="currentColor" aria-label="Pinned chat" /> : null}<span className="truncate">{chat.title}</span></Link>
-          <button type="button" data-chat-menu-trigger aria-controls={`chat-menu-${chat.id}`} onClick={() => setOpenMenuChatId((currentId) => currentId === chat.id ? null : chat.id)} aria-label={`Actions for ${chat.title}`} aria-expanded={openMenuChatId === chat.id} className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-stone-400 transition hover:bg-white hover:text-[#18332d]"><Ellipsis size={16} /></button>
-          {openMenuChatId === chat.id ? <div id={`chat-menu-${chat.id}`} data-chat-menu className="absolute right-1 top-9 z-30 w-36 rounded-xl border-2 border-[#d8e1dc] bg-white p-1.5 shadow-[0_10px_30px_rgba(24,51,45,0.14)]">
-            <button type="button" onClick={() => { setOpenMenuChatId(null); void togglePin(chat); }} disabled={actionChatId === chat.id} className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-stone-600 hover:bg-[#eef5f0] hover:text-[#1f5a4d] disabled:opacity-50"><Pin size={14} fill={chat.isPinned ? "currentColor" : "none"} />{chat.isPinned ? "Unpin chat" : "Pin chat"}</button>
-            <button type="button" onClick={() => { setOpenMenuChatId(null); void deleteChat(chat); }} disabled={actionChatId === chat.id} className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-stone-600 hover:bg-[#fff0eb] hover:text-[#b96548] disabled:opacity-50"><Trash2 size={14} />Delete chat</button>
-          </div> : null}
-        </div>) : <p className="px-3 py-3 text-xs text-stone-400">No conversations yet.</p>}
-        {hasMore ? <div className="px-3 py-3 text-[11px] text-stone-400">Scroll for older chats</div> : null}
-      </nav>
-      <div className="mt-auto space-y-1 border-t-2 border-[#d8e1dc] pt-3"><Link href="/" className="flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5 text-xs text-stone-600 hover:bg-[#e1ece5] hover:text-[#18332d]"><House size={15} strokeWidth={2} /><span>Home</span></Link><button type="button" onClick={() => void signOut()} className="flex w-full cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5 text-left text-xs text-stone-600 hover:bg-[#e1ece5] hover:text-[#18332d]"><LogOut size={15} strokeWidth={2} /><span>Sign out</span></button><div className="rounded-lg px-3 py-2 text-[11px] leading-4 text-stone-400">Your conversations stay focused on your career goals.</div></div>
-    </aside>
+    <>
+      {isOpen && <button type="button" aria-label="Close conversations" onClick={closeSidebar} className="fixed inset-0 z-30 bg-[#0b1930]/60 lg:hidden" />}
+      <aside className={`fixed inset-y-0 left-0 z-40 w-72 max-w-[85vw] shrink-0 flex-col bg-[#0b1930] text-[#f7f8f6] lg:static lg:max-w-none ${isOpen ? "flex" : "hidden lg:flex"}`} aria-label="Conversation navigation">
+        <div className="flex min-h-16 items-center justify-between border-b border-white/15! px-5">
+          <Link href="/" className="flex items-center gap-3 text-sm font-bold tracking-tight"><span className="grid h-9 w-9 place-items-center border-2 border-[#f3ca35]! font-mono text-[10px] text-[#f3ca35]">CC</span>Career Coach</Link>
+          <button type="button" onClick={closeSidebar} aria-label="Close conversations" className="grid h-10 w-10 place-items-center text-[#c1ccdc] hover:bg-white/10 lg:hidden"><X size={20} /></button>
+        </div>
+        <div className="px-4 pt-5 pb-4">
+          <Link href="/chat" onClick={closeSidebar} className="flex min-h-11 items-center justify-center gap-2 rounded-md bg-[#f3ca35] px-4 text-sm font-bold text-[#0b1930] transition hover:bg-[#ffe27a]"><Plus size={18} /> New chat</Link>
+        </div>
+        {actionError && <p role="alert" className="mx-4 mb-2 border border-[#f19b78] p-2 text-xs text-[#ffd5c5]">{actionError}</p>}
+        <nav ref={sidebarRef} aria-label="Recent conversations" className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
+          {isLoading ? <p className="flex items-center gap-2 px-2 py-3 text-xs text-[#c1ccdc]"><LoaderCircle size={14} className="animate-spin" /> Loading conversations</p> : loadError ? <div role="alert" className="p-3 text-xs text-[#ffd5c5]">{loadError}<button type="button" onClick={() => window.location.reload()} className="mt-2 block font-semibold underline">Try again</button></div> : chats.length ? orderedChats.map((chat, index) => (
+            <Fragment key={chat.id}>
+              {orderedChats[index - 1]?.isPinned !== chat.isPinned && (
+                <h2 className="flex items-center gap-2 px-3 pt-4 pb-2 text-xs font-semibold text-[#a8b9d0]">
+                  {chat.isPinned ? <Pin size={14} aria-hidden="true" /> : <Clock3 size={14} aria-hidden="true" />}
+                  {chat.isPinned ? "Pinned" : "Recent chats"}
+                </h2>
+              )}
+              <div className={chat.id === activeChatId ? "rounded-md bg-white/15" : "rounded-md hover:bg-white/10"}>
+              <div className="group flex min-w-0 items-center gap-1 pl-3 pr-1">
+                <Link href={`/chat/${chat.id}`} title={chat.title} onClick={closeSidebar} aria-current={chat.id === activeChatId ? "page" : undefined} className={`flex min-w-0 flex-1 items-center gap-2 py-2.5 text-sm ${chat.id === activeChatId ? "text-[#f3ca35]" : "text-[#f7f8f6]"}`}><span className="truncate">{chat.title}</span></Link>
+                <button type="button" data-chat-menu-trigger aria-controls={openMenu?.chatId === chat.id ? `chat-menu-${chat.id}` : undefined} onClick={(event) => toggleMenu(event, chat.id)} aria-label={`Actions for ${chat.title}`} aria-expanded={openMenu?.chatId === chat.id} className="grid h-10 w-9 shrink-0 place-items-center rounded-md aria-expanded:bg-white/15 text-[#a8b9d0] hover:bg-white/10 hover:text-white focus-visible:text-white"><Ellipsis size={18} /></button>
+              </div>
+              {openMenu?.chatId === chat.id && <div id={`chat-menu-${chat.id}`} data-chat-menu style={{ left: openMenu.left, top: openMenu.top, width: openMenu.width, transform: openMenu.opensUp ? "translateY(-100%)" : undefined }} className="fixed z-50 flex flex-col gap-1 rounded-lg bg-[#1c304b] p-1 shadow-[0_8px_24px_rgba(0,0,0,0.35)]">
+                <button type="button" onClick={() => { closeMenuAndRestoreFocus(); void togglePin(chat); }} disabled={actionChatId === chat.id} className="flex min-h-10 items-center gap-2 rounded-md px-3 text-left text-xs hover:bg-white/10 focus-visible:bg-white/10 disabled:opacity-50"><Pin size={14} />{chat.isPinned ? "Unpin conversation" : "Pin conversation"}</button>
+                <button type="button" onClick={() => { closeMenuAndRestoreFocus(); void deleteChat(chat); }} disabled={actionChatId === chat.id} className="flex min-h-10 items-center gap-2 rounded-md px-3 text-left text-xs text-[#ffd5c5] hover:bg-white/10 focus-visible:bg-white/10 disabled:opacity-50"><Trash2 size={14} />Delete conversation</button>
+              </div>}
+            </div>
+            </Fragment>
+          )) : <p className="px-2 py-3 text-xs leading-5 text-[#c1ccdc]">Your saved conversations will appear here.</p>}
+          {hasMore && !isLoading && !loadError && <p className="px-2 py-3 text-xs text-[#c1ccdc]">Scroll for older conversations</p>}
+        </nav>
+        <div className="flex justify-between border-t border-white/15! p-3">
+          <Link href="/" className="flex min-h-11 items-center gap-3 px-3 text-sm text-[#c1ccdc] hover:bg-white/10 hover:text-white"><House size={17} /> Home</Link>
+          <button type="button" onClick={() => void signOut()} className="flex min-h-11 items-center gap-3 px-3 text-left text-sm text-[#c1ccdc] hover:bg-white/10 hover:text-white"><LogOut size={17} /> Sign out</button>
+        </div>
+      </aside>
+    </>
   );
 }

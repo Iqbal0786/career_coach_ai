@@ -4,6 +4,7 @@ export type Message = {
   id: number | string;
   role: "user" | "assistant";
   content: string;
+  isError?: boolean;
   attachments?: {
     document: {
       id: string;
@@ -27,6 +28,9 @@ export type Attachment = {
 export type UploadStatus = "idle" | "uploading" | "ready" | "failed";
 
 export type ComposerProps = {
+  showStarters: boolean;
+  onStarterPrompt: (prompt: string) => void;
+  canRetry: boolean;
   message: string;
   attachment: Attachment | null;
   uploadStatus: UploadStatus;
@@ -44,6 +48,5 @@ export type ComposerProps = {
   onOpenFilePicker: () => void;
   onRemoveAttachment: () => void;
   onRetryUpload: () => void;
-  onRetryMessage: () => void;
   onSend: () => void;
 };

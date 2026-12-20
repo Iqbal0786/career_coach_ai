@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { model } from "@/lib/ai";
 import { chatSchema } from "@/lib/schemas/chat";
 import { getZodErrorMessage } from "@/lib/errors/zod";
+import { getChatFailure } from "@/lib/errors/chat";
 import { careerCoachSystemPrompt } from "@/ai/prompts";
 import { processUserMessage } from "@/lib/services/chat.service";
 import { handleChatFinish } from "@/ai/handlers/chat-finish.handler";
@@ -17,7 +18,7 @@ import { getAuthenticatedUser } from "@/lib/supabase/auth/server";
 export const runtime = "nodejs"; /*  */
 
 export async function POST(req: Request) {
-  /*  */
+  const responseHeaders: Record<string, string> = { "Cache-Control": "no-cache" };
   try {
     const { appUser } = await getAuthenticatedUser();
     const contentType = req.headers.get("content-type") ?? "";
@@ -25,6 +26,7 @@ export async function POST(req: Request) {
       chatId?: string;
       message?: string;
       documentId?: string;
+      retryMessageId?: string;
     } = {};
 
     if (contentType.includes("multipart/form-data")) {
@@ -34,6 +36,7 @@ export async function POST(req: Request) {
         chatId: formData.get("chatId")?.toString() ?? "",
         message: formData.get("message")?.toString() ?? "",
         documentId: formData.get("documentId")?.toString() || undefined,
+        retryMessageId: formData.get("retryMessageId")?.toString() || undefined,
       };
     } else {
       body = await req.json();
@@ -63,14 +66,17 @@ export async function POST(req: Request) {
       );
     }
 
-    const { chatId, documentId, message } = validation.data;
+    const { chatId, documentId, message, retryMessageId } = validation.data;
 
-    const chat = await processUserMessage({
+    const { chat, messageId } = await processUserMessage({
       chatId,
       content: message,
       documentId,
       userId: appUser.id,
+      retryMessageId,
     });
+    responseHeaders["X-Chat-Id"] = chat.id;
+    responseHeaders["X-User-Message-Id"] = messageId;
 
     // Retrieve relevant document chunks for RAG
     const relevantChunks = documentId
@@ -105,12 +111,20 @@ export async function POST(req: Request) {
         : "") +
       documentContext;
 
+    let streamFailed = false;
     const result = streamText({
       model,
+      maxRetries: 0,
+      abortSignal: req.signal,
       temperature: 0.7,
       system: systemPrompt,
       messages,
-      onFinish: async ({ text }) => {
+      onError: ({ error }) => {
+        streamFailed = true;
+        console.error("Error generating chat response:", error);
+      },
+      onFinish: async ({ text, finishReason }) => {
+        if (streamFailed || finishReason === "error") return;
         await handleChatFinish({
           chatId: chat.id,
           text,
@@ -118,22 +132,23 @@ export async function POST(req: Request) {
       },
     });
 
-    return result.toTextStreamResponse({
-      headers: {
-        "Cache-Control": "no-cache",
-        "X-Chat-Id": chat.id,
-      },
+    return result.toUIMessageStreamResponse({
+      headers: responseHeaders,
+      onError: (error) => getChatFailure(error).message,
+      sendReasoning: false,
     });
   } catch (error) {
     console.error("Error processing chat message:", error);
+    const failure = getChatFailure(error);
 
     return NextResponse.json(
       {
         success: false,
-        error: "Something went wrong",
+        error: failure.message,
       },
       {
-        status: 500,
+        status: failure.status,
+        headers: responseHeaders,
       },
     );
   }

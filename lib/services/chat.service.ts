@@ -19,6 +19,7 @@ type ProcessUserMessageInput = {
   chatId?: string;
   content: string;
   documentId?: string;
+  retryMessageId?: string;
   userId: string;
 };
 
@@ -33,7 +34,9 @@ export async function processUserMessage({
   content,
   documentId,
   userId,
+  retryMessageId,
 }: ProcessUserMessageInput) {
+  if (retryMessageId && !chatId) throw new Error("Chat ID is required to retry a message");
   if (chatId) {
     const chat = await findChatById(chatId);
 
@@ -41,7 +44,19 @@ export async function processUserMessage({
       throw new Error("Chat not found");
     }
 
-    await prisma.$transaction(async (tx) => {
+    if (retryMessageId) {
+      const lastMessage = await prisma.message.findFirst({
+        where: { chatId: chat.id },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        select: { id: true, role: true, content: true, attachments: { select: { documentId: true } } },
+      });
+      if (lastMessage?.id !== retryMessageId || lastMessage.role !== "user" || lastMessage.content !== content || (lastMessage.attachments[0]?.documentId ?? undefined) !== documentId) {
+        throw new Error("Message is no longer available to retry");
+      }
+      return { chat, messageId: lastMessage.id };
+    }
+
+    const messageId = await prisma.$transaction(async (tx) => {
       const message = await createMessage(
         {
           chatId: chat.id,
@@ -60,9 +75,10 @@ export async function processUserMessage({
           tx,
         );
       }
+      return message.id;
     });
 
-    return chat;
+    return { chat, messageId };
   }
 
   return prisma.$transaction(async (tx) => {
@@ -87,7 +103,7 @@ export async function processUserMessage({
       );
     }
 
-    return chat;
+    return { chat, messageId: message.id };
   });
 }
 

@@ -20,6 +20,7 @@ export async function updateConversationMemory({
 
   const result = await generateText({
     model,
+    maxRetries: 0,
 
     system: `
 # Role
