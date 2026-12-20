@@ -73,7 +73,7 @@ model DocumentChunk {
   documentId String
   content    String
   createdAt  DateTime                     @default(now())
-  embedding  Unsupported("vector(768)")?
+  embedding  Unsupported("vector(3072)")?
 
   document Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
 

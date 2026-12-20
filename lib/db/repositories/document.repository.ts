@@ -1,8 +1,14 @@
 import { Prisma } from "@/generated/prisma/client";
 
-import { prisma } from "@/lib/db/prisma";
+import { databaseSchema, prisma } from "@/lib/db/prisma";
 
 import { DbClient } from "../types";
+
+const quotedSchema = `"${databaseSchema.replaceAll('"', '""')}"`;
+const documentChunkTable = Prisma.raw(`${quotedSchema}."DocumentChunk"`);
+const chatDocumentTable = Prisma.raw(`${quotedSchema}."ChatDocument"`);
+const vectorType = Prisma.raw(`${quotedSchema}.vector`);
+const cosineDistance = Prisma.raw(`OPERATOR(${quotedSchema}.<=>)`);
 
 type CreateDocumentInput = {
     name: string;
@@ -47,13 +53,13 @@ export async function createDocumentChunks(
         ${id},
         ${documentId},
         ${content},
-        ${JSON.stringify(embedding)}::vector
+        ${JSON.stringify(embedding)}::${vectorType}
       )`,
   );
 
   await db.$executeRaw(
     Prisma.sql`
-      INSERT INTO "DocumentChunk"
+      INSERT INTO ${documentChunkTable}
         ("id", "documentId", "content", "embedding")
       VALUES ${Prisma.join(values)}
     `,
@@ -88,10 +94,10 @@ export async function findSimilarDocumentChunks(
         "id",
         "content",
         "documentId",
-        "embedding" <=> ${vector}::vector AS "distance"
-      FROM "DocumentChunk"
+        "embedding" ${cosineDistance} ${vector}::${vectorType} AS "distance"
+      FROM ${documentChunkTable}
       WHERE "documentId" = ${documentId}
-      ORDER BY "embedding" <=> ${vector}::vector
+      ORDER BY "embedding" ${cosineDistance} ${vector}::${vectorType}
       LIMIT ${limit}
     `,
   );
@@ -134,11 +140,11 @@ export async function findSimilarChunksInChat(
         dc."id",
         dc."content",
         dc."documentId",
-        dc."embedding" <=> ${vector}::vector AS "distance"
-      FROM "DocumentChunk" dc
-      INNER JOIN "ChatDocument" cd ON dc."documentId" = cd."documentId"
+        dc."embedding" ${cosineDistance} ${vector}::${vectorType} AS "distance"
+      FROM ${documentChunkTable} dc
+      INNER JOIN ${chatDocumentTable} cd ON dc."documentId" = cd."documentId"
       WHERE cd."chatId" = ${chatId}
-      ORDER BY dc."embedding" <=> ${vector}::vector
+      ORDER BY dc."embedding" ${cosineDistance} ${vector}::${vectorType}
       LIMIT ${limit}
     `,
   );

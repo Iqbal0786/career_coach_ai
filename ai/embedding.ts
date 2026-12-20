@@ -4,6 +4,7 @@ import { embed, embedMany } from "ai";
 const embeddingModel = google.embedding(
   process.env.GOOGLE_EMBEDDING_MODEL?.trim() || "gemini-embedding-001",
 );
+const EMBEDDING_DIMENSIONS = 3072;
 
 export async function generateEmbedding(text: string) {
   const { embedding } = await embed({
@@ -12,7 +13,7 @@ export async function generateEmbedding(text: string) {
     value: text,
     providerOptions: {
       google: {
-        outputDimensions: 768,
+        outputDimensionality: EMBEDDING_DIMENSIONS,
       },
     },
   });
@@ -26,7 +27,7 @@ export async function generateEmbeddings(texts: string[]) {
     values: texts,
     providerOptions: {
       google: {
-        outputDimensions: 768,
+        outputDimensionality: EMBEDDING_DIMENSIONS,
       },
     },
   });
