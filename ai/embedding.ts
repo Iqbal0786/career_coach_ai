@@ -2,7 +2,7 @@ import { google } from "@ai-sdk/google";
 import { embed, embedMany } from "ai";
 
 const embeddingModel = google.embedding(
-  "gemini-embedding-001",
+  process.env.GOOGLE_EMBEDDING_MODEL?.trim() || "gemini-embedding-001",
 );
 
 export async function generateEmbedding(text: string) {
