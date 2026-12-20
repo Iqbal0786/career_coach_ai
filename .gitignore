@@ -48,6 +48,8 @@ yarn-error.log*
 .env*
 !.env.example
 package-lock.json
+.github/
+graphify-out/
 
 # vercel
 .vercel
