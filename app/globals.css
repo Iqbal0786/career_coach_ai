@@ -1,4 +1,42 @@
 @import "tailwindcss";
+@source "../node_modules/streamdown/dist/*.js";
+
+@theme inline {
+	--color-background: #f7f8f6;
+	--color-foreground: #0b1930;
+	--color-muted: #edf0f4;
+	--color-muted-foreground: #45546a;
+	--color-border: #c8d0da;
+	--color-sidebar: #edf0f4;
+	--color-primary: #0b1930;
+	--color-primary-foreground: #f7f8f6;
+}
+
+.career-coach-markdown {
+	& h1 {
+		font-size: 1.375rem;
+	}
+	& h2 {
+		font-size: 1.25rem;
+	}
+	& h3 {
+		font-size: 1.125rem;
+	}
+	& :is(h4, h5, h6) {
+		font-size: 1rem;
+	}
+	& :is(ul, ol) {
+		list-style-position: outside;
+		padding-inline-start: 1.5rem;
+	}
+	& pre {
+		overflow-x: auto;
+		overflow-wrap: normal;
+	}
+	& [data-streamdown="table-wrapper"] {
+		max-width: 100%;
+	}
+}
 
 :root {
 	--ink: #18332d;

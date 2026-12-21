@@ -276,7 +276,7 @@ export function CareerCoachDashboard({ chatId, history, initialPrompt }: CareerC
               What would you like to work on?
             </h2>
           ) : (
-            <CareerCoachTranscript messages={messages} transcriptRef={transcriptRef} resendDisabled={isSending || uploadStatus === "uploading"} onResendMessage={resendMessage} />
+            <CareerCoachTranscript messages={messages} transcriptRef={transcriptRef} isSending={isSending} resendDisabled={isSending || uploadStatus === "uploading"} onResendMessage={resendMessage} />
           )}
           <CareerCoachComposer
             showStarters={isNew}

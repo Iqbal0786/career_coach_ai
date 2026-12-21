@@ -1,54 +1,21 @@
 import { Check, ChevronDown, ChevronUp, CircleAlert, Copy, Download, LoaderCircle, RotateCcw } from "lucide-react";
 import { useState } from "react";
+import { Streamdown } from "streamdown";
 import { downloadDocument as downloadSupabaseDocument } from "@/lib/supabase/storage/browser";
-import type { ReactNode } from "react";
 import type { Message } from "./types";
 
-
-
-function renderInlineMarkdown(text: string): ReactNode[] {
-  const parts: ReactNode[] = [];
-  const pattern = /(\*\*[^*]+\*\*|\[[^\]]+\]\(https?:\/\/[^)\s]+\))/g;
-  let lastIndex = 0;
-
-  for (const match of text.matchAll(pattern)) {
-    if (match.index > lastIndex) parts.push(text.slice(lastIndex, match.index));
-    const token = match[0];
-    if (token.startsWith("**")) {
-      parts.push(<strong key={`${token}-${match.index}`}>{token.slice(2, -2)}</strong>);
-    } else {
-      const linkMatch = token.match(/^\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)$/);
-      if (linkMatch) {
-        parts.push(<a key={`${token}-${match.index}`} href={linkMatch[2]} target="_blank" rel="noreferrer" className="font-medium text-[#0b1930] underline underline-offset-2">{linkMatch[1]}</a>);
-      }
-    }
-    lastIndex = match.index + token.length;
-  }
-  if (lastIndex < text.length) parts.push(text.slice(lastIndex));
-  return parts;
-}
-
-function MarkdownMessage({ content }: { content: string }) {
+const disallowedMarkdownElements = ["img"];
+function MarkdownMessage({ content, isStreaming }: { content: string; isStreaming: boolean }) {
   return (
-    <div className="space-y-3">
-      {content.split(/\n{2,}/).map((block, blockIndex) => {
-        const lines = block.split("\n");
-        const trimmedBlock = block.trim();
-        if (!trimmedBlock) return null;
-        if (trimmedBlock.startsWith("```")) {
-          const code = trimmedBlock.replace(/^```[a-zA-Z0-9_-]*\n?/, "").replace(/```$/, "");
-          return <pre key={blockIndex} className="overflow-x-auto rounded-xl bg-[#0b1930] p-4 text-xs leading-5 text-[#f7f8f6]"><code>{code}</code></pre>;
-        }
-        if (lines.every((line) => /^\s*[-*]\s+/.test(line))) {
-          return <ul key={blockIndex} className="list-disc space-y-1 pl-5">{lines.map((line, index) => <li key={index}>{renderInlineMarkdown(line.replace(/^\s*[-*]\s+/, ""))}</li>)}</ul>;
-        }
-        if (lines.every((line) => /^\s*\d+\.\s+/.test(line))) {
-          return <ol key={blockIndex} className="list-decimal space-y-1 pl-5">{lines.map((line, index) => <li key={index}>{renderInlineMarkdown(line.replace(/^\s*\d+\.\s+/, ""))}</li>)}</ol>;
-        }
-        if (/^#{1,3}\s+/.test(trimmedBlock)) return <h3 key={blockIndex} className="text-base font-semibold text-[#0b1930]">{renderInlineMarkdown(trimmedBlock.replace(/^#{1,3}\s+/, ""))}</h3>;
-        return <p key={blockIndex}>{lines.map((line, index) => <span key={index}>{index > 0 ? <br /> : null}{renderInlineMarkdown(line)}</span>)}</p>;
-      })}
-    </div>
+    <Streamdown
+      className="career-coach-markdown min-w-0 space-y-3"
+      mode={isStreaming ? "streaming" : "static"}
+      isAnimating={isStreaming}
+      skipHtml
+      disallowedElements={disallowedMarkdownElements}
+    >
+      {content}
+    </Streamdown>
   );
 }
 
@@ -131,11 +98,12 @@ function UserMessageContent({ content }: { content: string }) {
 type CareerCoachTranscriptProps = {
   messages: Message[];
   transcriptRef: React.RefObject<HTMLDivElement | null>;
+  isSending: boolean;
   resendDisabled: boolean;
   onResendMessage: (message: Message) => void;
 };
 
-export function CareerCoachTranscript({ messages, transcriptRef, resendDisabled, onResendMessage }: CareerCoachTranscriptProps) {
+export function CareerCoachTranscript({ messages, transcriptRef, isSending, resendDisabled, onResendMessage }: CareerCoachTranscriptProps) {
   return (
     <div ref={transcriptRef} className="min-h-0 flex-1 overflow-y-auto" aria-label="Conversation transcript">
         <div className="mx-auto max-w-[52rem] px-4 py-5 sm:px-8">
@@ -155,7 +123,7 @@ export function CareerCoachTranscript({ messages, transcriptRef, resendDisabled,
                       {isUser ? "You" : "Career Coach"}
                     </p>
                     <div className={isUser ? "rounded-lg bg-[#e8edf4] px-4 py-3 text-[#0b1930]" : "px-1 py-1"}>
-                      {isUser ? <UserMessageContent content={chatMessage.content} /> : chatMessage.isError ? <div role="alert" className="flex items-start gap-2 rounded-lg border border-[#e4b5ad]! bg-[#fff5f2] px-3 py-2.5 text-sm leading-6 text-[#922d20]"><CircleAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" /><p>{chatMessage.content}</p></div> : chatMessage.content ? <MarkdownMessage content={chatMessage.content} /> : <p className="text-[#45546a]">Thinking<span className="animate-pulse">...</span></p>}
+                      {isUser ? <UserMessageContent content={chatMessage.content} /> : chatMessage.isError ? <div role="alert" className="flex items-start gap-2 rounded-lg border border-[#e4b5ad]! bg-[#fff5f2] px-3 py-2.5 text-sm leading-6 text-[#922d20]"><CircleAlert size={18} className="mt-0.5 shrink-0" aria-hidden="true" /><p>{chatMessage.content}</p></div> : chatMessage.content ? <MarkdownMessage content={chatMessage.content} isStreaming={isSending && index === messages.length - 1} /> : <p className="text-[#45546a]">Thinking<span className="animate-pulse">...</span></p>}
                       {chatMessage.attachments?.map(({ document }) => <DocumentDownloadButton key={document.id} document={document} isUser={isUser} />)}
                     </div>
                     {chatMessage.content && !chatMessage.isError ? <div className={`mt-1 flex ${isUser ? "justify-end" : "justify-start"}`}>

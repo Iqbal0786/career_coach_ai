@@ -253,7 +253,7 @@ export function AuthForm({ nextPath }: { nextPath?: string }) {
               aria-label={isPasswordVisible ? "Hide password" : "Show password"}
               aria-pressed={isPasswordVisible}
               onClick={() => setIsPasswordVisible((visible) => !visible)}
-              className="absolute inset-y-0 right-0 inline-flex w-12 items-center justify-center text-[#45546a] hover:text-[#0b1930] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-0.1875rem] focus-visible:outline-[#0b1930]"
+              className="absolute inset-y-0 right-0 inline-flex w-12 items-center justify-center text-[#45546a] hover:text-[#0b1930] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-[#0b1930]"
             >
               {isPasswordVisible ? (
                 <EyeOff aria-hidden="true" size={18} />
@@ -318,7 +318,7 @@ export function AuthForm({ nextPath }: { nextPath?: string }) {
                 onClick={() =>
                   setIsConfirmationVisible((visible) => !visible)
                 }
-                className="absolute inset-y-0 right-0 inline-flex w-12 items-center justify-center text-[#45546a] hover:text-[#0b1930] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-0.1875rem] focus-visible:outline-[#0b1930]"
+                className="absolute inset-y-0 right-0 inline-flex w-12 items-center justify-center text-[#45546a] hover:text-[#0b1930] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-[#0b1930]"
               >
                 {isConfirmationVisible ? (
                   <EyeOff aria-hidden="true" size={18} />
